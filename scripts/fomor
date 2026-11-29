@@ -33,15 +33,14 @@ import re
 import sys
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 __version__ = "0.6.0"
 
-DEFAULT_CONFIG = {"timezone": "Asia/Shanghai", "schedule": "03:00"}
+DEFAULT_CONFIG = {"schedule": "03:00"}
 DEFAULT_PROFILE = {"version": 1, "dislikes": []}
 SNAPSHOT_VERSION = 1
 SNAPSHOT_MAX_AGE_HOURS = 24  # a stale snapshot is refused at finish time
@@ -68,8 +67,9 @@ def parse_iso(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def local_day(moment: datetime, tz_name: str) -> str:
-    return moment.astimezone(ZoneInfo(tz_name)).strftime("%Y-%m-%d")
+def local_day(moment: datetime) -> str:
+    # System-local day: no timezone config, the OS environment decides.
+    return moment.astimezone().strftime("%Y-%m-%d")
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -103,6 +103,58 @@ def atomic_write_json(path: Path, data: Any) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     replace_tmp(tmp, path)
+
+
+_LOCK_BYTES = 1
+
+
+@contextmanager
+def day_lock(handle):
+    """Cross-process mutual exclusion for one events day file.
+
+    Windows gives no multi-process append atomicity, and the daily handover
+    needs a stable read (events and line count from the same bytes). Locking
+    the first byte serializes appends and consistent reads; the OS releases
+    the lock when the handle closes, so a crashed hook never leaves a
+    permanent lock behind. POSIX uses flock, Windows a short non-blocking
+    spin on msvcrt.locking - losing the lock only risks one rare lost line,
+    never corruption.
+    """
+    fd = handle.fileno()
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            for _ in range(50):
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, _LOCK_BYTES)
+                    locked = True
+                    break
+                except OSError:
+                    time.sleep(0.002)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            locked = True
+        yield
+    finally:
+        handle.flush()
+        if locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, _LOCK_BYTES)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
 
 
 # ----------------------------------------------------------------------------
@@ -213,6 +265,27 @@ def count_lines(path: Path) -> int:
     return len(path.read_text(encoding="utf-8").splitlines())
 
 
+def read_day_stable(path: Path) -> tuple[list[dict[str, Any]], int]:
+    """Read events and the physical line count from ONE locked snapshot.
+
+    Events and the line count derive from the same bytes, so everything the
+    caller saw is covered by the snapshot line count - the basis for the
+    finish handover invariant under concurrent appends.
+    """
+    with path.open("a+", encoding="utf-8") as handle:
+        with day_lock(handle):
+            handle.seek(0)
+            lines = handle.read().splitlines()
+    records = []
+    for line in lines:
+        if line.strip():
+            try:
+                records.append(json.loads(line))
+            except ValueError:
+                continue
+    return records, len(lines)
+
+
 def find_duplicate(home: Home, fingerprint: str) -> bool:
     for path in sorted(home.events_dir.glob("*.jsonl")):
         for record in read_day_file(path):
@@ -229,13 +302,14 @@ def append_event(home: Home, payload: dict[str, Any], now: datetime | None = Non
     home.ensure()  # first run may arrive via hook before session-start
     if find_duplicate(home, event["fingerprint"]):
         return event, True
-    config = home.config()
-    day = local_day(parse_iso(event["timestamp"]), config["timezone"])
+    day = local_day(parse_iso(event["timestamp"]))
     path = home.events_dir / f"{day}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    # O_APPEND single write keeps concurrent hook processes line-atomic on POSIX.
+    # Locked single-line append: concurrent hook processes stay line-atomic
+    # on every platform.
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+        with day_lock(handle):
+            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
     return event, False
 
 
@@ -249,28 +323,48 @@ def count_events(home: Home) -> int:
 
 
 def prepare(home: Home, now: datetime | None = None) -> dict[str, Any]:
-    """Read everything not yet cleaned, and record the read boundary.
+    """Select one past analysis day; snapshot that day plus all older days.
+
+    The analysis date is the most recent past day that has events (yesterday
+    when present). Older day files are NOT analyzed, but they still enter the
+    snapshot so finish cleans them together with the analysis day once the
+    analysis succeeds. Today's file and any later file never enter the
+    snapshot: they belong to the next run.
 
     Reads only - never deletes, never marks. The snapshot is per-file line
-    counts; finish uses it to remove exactly what was read.
+    counts; finish uses it to remove exactly what was covered.
     """
     moment = now or datetime.now(timezone.utc)
     home.ensure()
-    day_files = sorted(home.events_dir.glob("*.jsonl"))
-    with ThreadPoolExecutor(max_workers=min(8, max(1, len(day_files)))) as pool:
-        loaded = list(pool.map(read_day_file, day_files))
+    today = local_day(moment)
+    past_files = [
+        path
+        for path in sorted(home.events_dir.glob("*.jsonl"))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", path.stem) and path.stem < today
+    ]
+    line_counts = {path.name: count_lines(path) for path in past_files}
+    nonempty = [path for path in past_files if line_counts[path.name] > 0]
+    analysis_path = nonempty[-1] if nonempty else None
 
-    events = [record for records in loaded for record in records]
+    # The analysis day is read once under the lock; events and its snapshot
+    # line count come from the same bytes, so finish can never delete or
+    # keep a line inconsistently with what was analyzed.
+    if analysis_path:
+        events, analysis_lines = read_day_stable(analysis_path)
+        line_counts[analysis_path.name] = analysis_lines
+    else:
+        events = []
     events.sort(key=lambda item: item.get("timestamp", ""))
     return {
         "now": to_iso(moment),
+        "analysis_date": analysis_path.stem if analysis_path else None,
         "event_count": len(events),
         "events": events,
         "dislikes": home.profile()["dislikes"],
         "snapshot": {
             "version": SNAPSHOT_VERSION,
             "cutoff": to_iso(moment),
-            "files": {path.name: count_lines(path) for path in day_files},
+            "files": line_counts,
         },
     }
 
@@ -338,7 +432,6 @@ def cmd_session_start(args: argparse.Namespace) -> int:
                         "home": str(home.root),
                         "existed": bool(existed),
                         "schedule": home.config()["schedule"],
-                        "timezone": home.config()["timezone"],
                     },
                     ensure_ascii=False,
                 )
@@ -415,7 +508,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"events: {count_events(home)}")
     print(f"dislikes: {len(profile['dislikes'])}")
     print(f"last_successful_analysis_at: {last or 'never'}")
-    print(f"schedule: {config['schedule']} ({config['timezone']})")
+    print(f"schedule: {config['schedule']}")
     return 0
 
 

@@ -2,13 +2,15 @@ import argparse
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import support  # noqa: F401
-from fomor import Home, cmd_dislike, finish, prepare
+from fomor import Home, cmd_dislike, finish, local_day, prepare
 
 NOW = datetime(2026, 11, 26, 3, 0, tzinfo=timezone.utc)
+# Relative to the system-local day so tests pass in any timezone.
+YESTERDAY = local_day(NOW - timedelta(days=1))
 
 
 def ns(**kwargs):
@@ -44,7 +46,7 @@ class DislikeTest(unittest.TestCase):
 
     def test_finish_does_not_touch_dislikes(self):
         cmd_dislike(ns(home=str(self.home.root), name="A"))
-        path = self.home.events_dir / "2026-11-26.jsonl"
+        path = self.home.events_dir / f"{YESTERDAY}.jsonl"
         path.write_text('{"event_id":"e1","user_message":"x"}\n', encoding="utf-8")
         report = prepare(self.home, NOW)
         finish(self.home, report["snapshot"], NOW)
