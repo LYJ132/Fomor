@@ -116,7 +116,10 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(result["truncated"], [])
         remaining = {path.name for path in self.home.events_dir.glob("*.jsonl")}
         self.assertEqual(remaining, {f"{TODAY}.jsonl", f"{TOMORROW}.jsonl"})
-        self.assertEqual([event["user_message"] for event in survivors(self.home)], ["今天 A", "今天 B", "未来"])
+        self.assertEqual(
+            sorted(event["user_message"] for event in survivors(self.home)),
+            sorted(["今天 A", "今天 B", "未来"]),
+        )  # order-independent: glob order differs across platforms
 
     def test_non_day_files_are_never_snapshotted(self):
         notes = self.home.events_dir / "notes.jsonl"
