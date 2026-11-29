@@ -4,6 +4,7 @@ import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 import support  # noqa: F401
 from fomor import Home, day_lock, finish, local_day, prepare
@@ -29,12 +30,13 @@ def write_events(home: Home, day: str, prompts, session="s1"):
     path.parent.mkdir(parents=True, exist_ok=True)
     records = []
     for index, prompt in enumerate(prompts):
+        unique = uuid4().hex[:8]  # real ids are uuid-based: never collide across calls
         record = {
-            "event_id": f"evt_{day}_{index}",
+            "event_id": f"evt_{day}_{index}_{unique}",
             "session_id": session,
             "timestamp": f"{day}T00:00:00+00:00",
             "user_message": prompt,
-            "fingerprint": f"fp_{day}_{index}",
+            "fingerprint": f"fp_{day}_{index}_{unique}",
         }
         records.append(record)
     # Same locked-append path as the real hook, so concurrent writes race
