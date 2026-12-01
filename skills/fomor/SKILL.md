@@ -323,19 +323,8 @@ Step 0 产出：一组「用户提问 + 必要上下文」的采集结果——e
 <details>
 <summary>技能包：<Pack 名称></summary>
 
-<details>
-<summary>目标原则</summary>
+<按该 Pack 自身定义的结构记录分析结果>
 
-<按该 Pack 定义的目标原则记录分析结果>
-
-</details>
-
-<details>
-<summary>缺失原则</summary>
-
-<按该 Pack 定义的缺失原则记录分析结果>
-
-</details>
 </details>
 
 <!-- 每个匹配 Pack 都增加一个独立区域 -->
