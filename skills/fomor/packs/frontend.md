@@ -161,13 +161,21 @@
 
     - <details><summary>反复调整</summary>
 
-      - ……（同样结构）
+      - <details><summary>具体的行为表现：一句话概括</summary>
+
+        - ……（同样结构）
+
+        </details>
 
       </details>
 
     - <details><summary>探索性提问</summary>
 
-      - ……（同样结构）
+      - <details><summary>具体的行为表现：一句话概括</summary>
+
+        - ……（同样结构）
+
+        </details>
 
       </details>
 
