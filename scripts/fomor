@@ -249,9 +249,29 @@ def normalize_hook_payload(payload: dict[str, Any], now: datetime | None = None)
     }
 
 
+def read_text_retry(path: Path, attempts: int = 100) -> str:
+    """Read a day file, tolerating a transient Windows lock violation.
+
+    While another hook holds the day lock, Windows refuses reads of the locked
+    byte range (ERROR_LOCK_VIOLATION surfaces as PermissionError). Writers hold
+    it for well under a millisecond, so a short retry window is enough. POSIX
+    never raises here.
+    """
+    last: OSError | None = None
+    for _ in range(attempts):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError as exc:
+            last = exc
+            time.sleep(0.002)
+    if last is not None:
+        raise last
+    raise RuntimeError("unreachable")
+
+
 def read_day_file(path: Path) -> list[dict[str, Any]]:
     records = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in read_text_retry(path).splitlines():
         if not line.strip():
             continue
         try:
@@ -262,7 +282,7 @@ def read_day_file(path: Path) -> list[dict[str, Any]]:
 
 
 def count_lines(path: Path) -> int:
-    return len(path.read_text(encoding="utf-8").splitlines())
+    return len(read_text_retry(path).splitlines())
 
 
 def read_day_stable(path: Path) -> tuple[list[dict[str, Any]], int]:
@@ -400,7 +420,7 @@ def finish(home: Home, snapshot: dict[str, Any], now: datetime | None = None) ->
         else:
             # New messages arrived during analysis: the snapshot covers the
             # file head; keep the tail so they survive for the next run.
-            all_lines = path.read_text(encoding="utf-8").splitlines()
+            all_lines = read_text_retry(path).splitlines()
             tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
             tmp.write_text("\n".join(all_lines[lines:]) + "\n", encoding="utf-8")
             replace_tmp(tmp, path)
