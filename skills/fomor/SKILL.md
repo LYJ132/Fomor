@@ -417,31 +417,6 @@ printf '%s' '{"snapshot":{...Step 0 的 snapshot 原文...}}' | scripts/fomor fi
 
 `finish` 只删除本轮已读取的事件（分析期间新增的消息保留到下一轮）；`finish` 报错时不要重试删除，如实报告——事件留在磁盘上，下次重新分析。分析失败则根本不调用 `finish`。按 Step 2 的执行边界，没有安装 Pack 或没有任何 Pack 匹配时，本轮视为未完成探索，**不调用 `finish`**。
 
-#### Pack 文件格式
-
-每个 Pack 是一个 Markdown 文件（`packs/<领域名>.md`），至少包含以下小节：
-
-```markdown
-# <Pack 名称>
-
-覆盖领域：一句话说明这个 Pack 覆盖什么专业领域。
-适用范围：什么情况下「用户活动符合本领域」的假设成立；什么情况应否定假设。
-
-## 观察方向
-（在本领域中，用户的哪些提问/行为值得注意）
-
-## 判断规则
-（如何判断用户可能缺什么：概念、术语、方法、工具、视野……）
-
-## 探索方法
-（按什么步骤、用什么角度去寻找新知识/方法/方案）
-
-## 筛选标准
-（什么样的发现值得推荐，什么应排除）
-```
-
-Pack 由用户与团队维护；主动调用时可以按 Step 3 的建议协助起草并放入 `packs/`，每日自动化任务不得创建或修改 Pack。
-
 ---
 
 ## C. 用户主动调用（唯一允许更新 Disliked 的入口）
@@ -478,6 +453,6 @@ Disliked 更新规则：
 
 Event 只有 5 个字段：`event_id`、`session_id`、`timestamp`、`user_message`、`fingerprint`。
 
-Pack 目录：`packs/`（与本 SKILL.md 同级），每个 `.md` 文件一个领域 Pack，格式见 B 部分「Pack 文件格式」。
+Pack 目录：`packs/`（与本 SKILL.md 同级），每个 `.md` 文件一个领域 Pack。
 
 常用命令：`scripts/fomor status`（概览）、`cat ~/.fomor/reports/*.md`（查看结果）。
