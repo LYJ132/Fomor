@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "dislikes": [
+    {
+      "name": "泛泛而谈的新闻聚合与资讯列表",
+      "category": "content_preference"
+    },
+    {
+      "name": "与当前项目无关的大型框架迁移建议",
+      "category": "content_preference"
+    }
+  ]
+}
