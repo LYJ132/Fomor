@@ -67,6 +67,10 @@ scripts/fomor status
 
 对 Agent 说「安装/检查 Fomor」即可完成全部部署（含代创建自动化任务）。hooks.json 在 [hooks/hooks.json](hooks/hooks.json)，由 [.trae-plugin/plugin.json](.trae-plugin/plugin.json) 引用。
 
+## 测试与演示数据
+
+测试数据位于 [test/](test/)。对 Agent 说「用 Fomor 的测试数据演示」，Agent 会按 [test/README.md](test/README.md) 把这份脱敏演示数据迁移到你已初始化的 `~/.fomor`，并在向你确认后开始演示。数据不包含 Pack，演示依赖仓库自带的 [skills/fomor/packs/frontend.md](skills/fomor/packs/frontend.md)。
+
 ## 项目结构
 
 ```text
